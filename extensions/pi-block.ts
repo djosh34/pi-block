@@ -44,7 +44,9 @@ export default async function piBlock(pi: ExtensionAPI) {
 		if ((p as Partial<Wrapper>).piBlock || ids(p.id)?.includes("*")) return;
 		const overrides: Partial<Wrapper> = {
 			piBlock: true,
-			// getModels stays unfiltered: pi uses this stream only for models getModels has.
+			// getModels must stay unfiltered: pi routes a call through this checked stream only when
+			// the model's API is in getModels(). Any other model takes pi's generic API path and skips
+			// the check; that is how a blocked models.json model with another API leaked before.
 			getAllModels: () => keep(p.getAllModels?.() ?? p.getModels()),
 			filterModels: keep,
 			filterAllModels: keep,
