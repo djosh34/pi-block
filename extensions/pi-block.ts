@@ -1,5 +1,4 @@
 import { type ExtensionAPI, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
-
 // Blocks every model provider and model not in the "pi-block" settings key. Bad config exits pi.
 export default async function (pi: ExtensionAPI) {
 	const fail = (e: unknown): never => (console.error(`pi-block: ${e}`), process.exit(1));
@@ -12,8 +11,7 @@ export default async function (pi: ExtensionAPI) {
 	const deny = (): never => { throw new Error("pi-block: provider or model not allowed"); };
 	const done = new Set<string>();
 	const guard = (p: any) => {
-		if (done.has(p.id) || (Object.hasOwn(allow, p.id) && allow[p.id].includes("*"))) return;
-		done.add(p.id);
+		if (done.has(p.id) || !done.add(p.id) || (Object.hasOwn(allow, p.id) && allow[p.id].includes("*"))) return;
 		// getModels stays unfiltered so pi routes every call through the checked stream below; listing uses getAllModels.
 		pi.registerProvider(Object.assign(Object.create(p), {
 			getAllModels: () => keep(p.getAllModels?.() ?? p.getModels()),
@@ -26,5 +24,7 @@ export default async function (pi: ExtensionAPI) {
 	};
 	(await ModelRuntime.create({ refreshOnCreate: false })).getProviders().forEach(guard);
 	// Providers registered by pi's built-in extensions (llama.cpp) are not in that runtime; guard them once the session exists.
+	// Backstop for providers that appear later (a live models.json refresh): exit before any request to a model not allowed.
+	pi.on("before_provider_request", (_e, ctx) => { if (!ctx.model || !ok(ctx.model)) fail(`model ${ctx.model?.provider}/${ctx.model?.id} not allowed`); });
 	pi.on("session_start", (_e, ctx) => { try { ctx.modelRegistry.getRegisteredProviderIds().forEach((id) => guard(ctx.modelRegistry.getRegisteredNativeProvider(id) ?? ctx.modelRegistry.getProvider(id))); } catch (e) { fail(e); } });
 }
