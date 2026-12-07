@@ -9,12 +9,11 @@ export default async function (pi: ExtensionAPI) {
 	const ok = (m: { provider: string; id: string }) => Object.hasOwn(allow, m.provider) && allow[m.provider].some((id: string) => id === "*" || id === m.id);
 	const keep = <T extends { provider: string; id: string }>(models: readonly T[]) => models.filter(ok);
 	const deny = (): never => { throw new Error("pi-block: provider or model not allowed"); };
-	const done = new Set<string>();
 	const guard = (p: any) => {
-		if (done.has(p.id) || !done.add(p.id) || (Object.hasOwn(allow, p.id) && allow[p.id].includes("*"))) return;
+		if (p.piBlock || (Object.hasOwn(allow, p.id) && allow[p.id].includes("*"))) return; // already wrapped, or fully allowed
 		// getModels stays unfiltered so pi routes every call through the checked stream below; listing uses getAllModels.
 		pi.registerProvider(Object.assign(Object.create(p), {
-			getAllModels: () => keep(p.getAllModels?.() ?? p.getModels()),
+			piBlock: true, getAllModels: () => keep(p.getAllModels?.() ?? p.getModels()),
 			filterModels: keep,
 			filterAllModels: keep,
 			stream: (m: any, c: any, o: any) => (ok(m) ? p.stream(m, c, o) : deny()),
@@ -23,8 +22,9 @@ export default async function (pi: ExtensionAPI) {
 		}));
 	};
 	(await ModelRuntime.create({ refreshOnCreate: false })).getProviders().forEach(guard);
-	// Providers registered by pi's built-in extensions (llama.cpp) are not in that runtime; guard them once the session exists.
-	// Backstop for providers that appear later (a live models.json refresh): exit before any request to a model not allowed.
+	// Backstops for providers that appear later (a live models.json refresh): exit when a model not allowed is selected or requested.
+	pi.on("model_select", (e) => { if (!ok(e.model)) fail(`model ${e.model.provider}/${e.model.id} not allowed`); });
 	pi.on("before_provider_request", (_e, ctx) => { if (!ctx.model || !ok(ctx.model)) fail(`model ${ctx.model?.provider}/${ctx.model?.id} not allowed`); });
+	// Providers registered by pi's built-in extensions (llama.cpp) replace or miss the wrappers above; wrap them once the session exists.
 	pi.on("session_start", (_e, ctx) => { try { ctx.modelRegistry.getRegisteredProviderIds().forEach((id) => guard(ctx.modelRegistry.getRegisteredNativeProvider(id) ?? ctx.modelRegistry.getProvider(id))); } catch (e) { fail(e); } });
 }
